@@ -127,6 +127,7 @@ Options:
       --password <password>  Database user password
       --option <option>      Driver-specific database option
       --mode <mode>          Table display style [default: utf8-compact]
+      --show-types           Show the Arrow data type under each column name
       --query <query>        Execute query and exit
       --file <file>          Read and execute file and exit
       --output <file>        Write result to file

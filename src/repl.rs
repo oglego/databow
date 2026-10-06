@@ -67,7 +67,7 @@ fn format_banner(version: &str, vendor: &database::VendorInfo) -> String {
     banner
 }
 
-pub fn run_repl(mut connection: impl Connection, table_mode: TableMode) {
+pub fn run_repl(mut connection: impl Connection, table_mode: TableMode, show_types: bool) {
     let vendor = database::get_vendor_info(&connection);
     println!("{}", format_banner(env!("CARGO_PKG_VERSION"), &vendor));
 
@@ -95,7 +95,7 @@ pub fn run_repl(mut connection: impl Connection, table_mode: TableMode) {
                         continue;
                     }
                 };
-                if let Err(err) = print_batches(&batches, table_mode) {
+                if let Err(err) = print_batches(&batches, table_mode, show_types) {
                     eprintln!("Failed to print batches: {err}");
                 }
             }

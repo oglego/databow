@@ -36,6 +36,7 @@ pub struct AppConfig {
     pub connection: ConnectionSource,
     pub query_source: QuerySource,
     pub table_mode: TableMode,
+    pub show_types: bool,
     pub output_path: Option<PathBuf>,
 }
 
@@ -72,6 +73,10 @@ pub fn parse_args() -> AppConfig {
             .value_parser(value_parser!(TableMode))
             .default_value("utf8-compact")
             .hide_possible_values(true),
+        Arg::new("show-types")
+            .long("show-types")
+            .help("Show the Arrow data type under each column name")
+            .action(ArgAction::SetTrue),
         Arg::new("query")
             .long("query")
             .help("Execute query and exit")
@@ -163,6 +168,8 @@ pub fn parse_args() -> AppConfig {
         .copied()
         .unwrap_or_default();
 
+    let show_types = matches.get_flag("show-types");
+
     let output_path = matches.get_one::<String>("output").map(PathBuf::from);
     if output_path.is_some() && matches!(query_source, QuerySource::Interactive) {
         eprintln!("Error: --output cannot be used in interactive mode");
@@ -173,6 +180,7 @@ pub fn parse_args() -> AppConfig {
         connection,
         query_source,
         table_mode,
+        show_types,
         output_path,
     }
 }
@@ -331,6 +339,7 @@ mod tests {
             },
             query_source: QuerySource::Interactive,
             table_mode: TableMode::default(),
+            show_types: false,
             output_path: None,
         };
 
@@ -365,6 +374,7 @@ mod tests {
             },
             query_source: QuerySource::Interactive,
             table_mode: TableMode::AsciiMarkdown,
+            show_types: false,
             output_path: None,
         };
 
@@ -389,6 +399,7 @@ mod tests {
             },
             query_source: QuerySource::Query("SELECT 1".to_string()),
             table_mode: TableMode::default(),
+            show_types: false,
             output_path: Some(PathBuf::from("output.json")),
         };
 

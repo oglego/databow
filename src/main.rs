@@ -17,6 +17,7 @@ fn main() {
         connection,
         query_source,
         table_mode,
+        show_types,
         output_path,
     } = parse_args();
 
@@ -25,7 +26,7 @@ fn main() {
             eprintln!("{e}");
             exit(1);
         });
-        repl::run_repl(connection, table_mode);
+        repl::run_repl(connection, table_mode, show_types);
         return;
     }
 
@@ -56,7 +57,7 @@ fn main() {
         eprintln!("{e}");
         exit(1);
     });
-    if let Err(e) = output_results(&batches, table_mode, output_path.as_deref()) {
+    if let Err(e) = output_results(&batches, table_mode, show_types, output_path.as_deref()) {
         eprintln!("{e}");
         exit(1);
     }
@@ -65,13 +66,14 @@ fn main() {
 fn output_results(
     batches: &[arrow_array::RecordBatch],
     table_mode: table::TableMode,
+    show_types: bool,
     output_path: Option<&std::path::Path>,
 ) -> Result<(), String> {
     if let Some(path) = output_path {
         output::write_batches_to_file(batches, path)
             .map_err(|e| format!("Failed to write output file: {e}"))
     } else {
-        table::print_batches(batches, table_mode)
+        table::print_batches(batches, table_mode, show_types)
             .map_err(|e| format!("Failed to print batches: {e}"))
     }
 }

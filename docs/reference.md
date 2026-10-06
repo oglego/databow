@@ -82,6 +82,14 @@ Table display style
 databow --driver duckdb --mode ascii-markdown
 ```
 
+## --show-types
+
+Show the Arrow data type
+
+```sh
+databow --driver duckdb --show-types --query "SELECT 1::TINYINT AS a, 1::BIGINT AS b, 1::FLOAT AS c"
+```
+
 ## --query
 
 Execute query and exit

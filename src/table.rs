@@ -3,7 +3,7 @@
 
 use arrow_array::RecordBatch;
 use arrow_cast::display::array_value_to_string;
-use arrow_schema::ArrowError;
+use arrow_schema::{ArrowError, Field};
 use clap::ValueEnum;
 use comfy_table::{Cell, ContentArrangement, Table, presets};
 use std::fmt;
@@ -60,12 +60,36 @@ impl fmt::Display for TableMode {
     }
 }
 
-pub fn print_batches(results: &[RecordBatch], mode: TableMode) -> Result<(), ArrowError> {
-    println!("{}", create_table(results, mode)?);
+pub fn print_batches(
+    results: &[RecordBatch],
+    mode: TableMode,
+    show_types: bool,
+) -> Result<(), ArrowError> {
+    println!("{}", create_table(results, mode, show_types)?);
     Ok(())
 }
 
-fn create_table(results: &[RecordBatch], mode: TableMode) -> Result<Table, ArrowError> {
+// The type label shown for a column when `--show-types` is enabled.
+fn type_label(field: &Field) -> String {
+    field.data_type().to_string()
+}
+
+fn header_cell(field: &Field, mode: TableMode, show_types: bool) -> Cell {
+    if !show_types {
+        return Cell::new(field.name());
+    }
+    match mode {
+        // Markdown tables can't contain multi-line cells, so keep the header on one line.
+        TableMode::AsciiMarkdown => Cell::new(format!("{} ({})", field.name(), type_label(field))),
+        _ => Cell::new(format!("{}\n{}", field.name(), type_label(field))),
+    }
+}
+
+fn create_table(
+    results: &[RecordBatch],
+    mode: TableMode,
+    show_types: bool,
+) -> Result<Table, ArrowError> {
     let mut table = Table::new();
     table.load_preset(mode.as_preset());
     table.set_content_arrangement(ContentArrangement::Dynamic);
@@ -77,7 +101,7 @@ fn create_table(results: &[RecordBatch], mode: TableMode) -> Result<Table, Arrow
     let schema = results[0].schema();
     let mut header = Vec::new();
     for field in schema.fields() {
-        header.push(Cell::new(field.name()));
+        header.push(header_cell(field, mode, show_types));
     }
     table.set_header(header);
 
@@ -129,7 +153,7 @@ mod tests {
     #[test]
     fn test_create_table_empty() {
         let results: Vec<RecordBatch> = vec![];
-        let table = create_table(&results, TableMode::default()).unwrap();
+        let table = create_table(&results, TableMode::default(), false).unwrap();
         // Empty table should be created successfully with no panic
         let _table_str = table.to_string();
     }
@@ -138,7 +162,7 @@ mod tests {
     fn test_create_table_single_batch() {
         let batch = create_test_batch();
         let results = vec![batch];
-        let table = create_table(&results, TableMode::default()).unwrap();
+        let table = create_table(&results, TableMode::default(), false).unwrap();
         let table_str = table.to_string();
 
         // Should contain headers
@@ -159,7 +183,7 @@ mod tests {
         let batch1 = create_test_batch();
         let batch2 = create_test_batch();
         let results = vec![batch1, batch2];
-        let table = create_table(&results, TableMode::default()).unwrap();
+        let table = create_table(&results, TableMode::default(), false).unwrap();
         let table_str = table.to_string();
 
         // Should have data from both batches (6 rows total)
@@ -190,7 +214,7 @@ mod tests {
             RecordBatch::try_new(schema2, vec![Arc::new(Int32Array::from(vec![2]))]).unwrap();
 
         let results = vec![batch1, batch2];
-        let result = create_table(&results, TableMode::default());
+        let result = create_table(&results, TableMode::default(), false);
 
         assert!(result.is_err());
         let err = result.unwrap_err();
@@ -204,7 +228,7 @@ mod tests {
     fn test_print_batches_empty() {
         let results: Vec<RecordBatch> = vec![];
         // Should not panic on empty results
-        let result = print_batches(&results, TableMode::default());
+        let result = print_batches(&results, TableMode::default(), false);
         assert!(result.is_ok());
     }
 
@@ -221,7 +245,7 @@ mod tests {
 
         let batch = RecordBatch::try_new(schema, vec![id_array, name_array]).unwrap();
         let results = vec![batch];
-        let table = create_table(&results, TableMode::default()).unwrap();
+        let table = create_table(&results, TableMode::default(), false).unwrap();
         let table_str = table.to_string();
 
         // Should contain headers
@@ -327,10 +351,97 @@ mod tests {
             TableMode::Utf8Full,
             TableMode::Nothing,
         ] {
-            let table = create_table(&results, mode).unwrap();
+            let table = create_table(&results, mode, false).unwrap();
             let table_str = table.to_string();
             // All modes should still contain the data
             assert!(table_str.contains("Alice"), "Mode {:?} missing data", mode);
         }
+    }
+
+    #[test]
+    fn test_show_types_off_by_default() {
+        let results = vec![create_test_batch()];
+        let table_str = create_table(&results, TableMode::default(), false)
+            .unwrap()
+            .to_string();
+        assert!(!table_str.contains("Int32"));
+        assert!(!table_str.contains("Utf8"));
+    }
+
+    #[test]
+    fn test_show_types_adds_type_under_column_name() {
+        let results = vec![create_test_batch()];
+        let table_str = create_table(&results, TableMode::default(), true)
+            .unwrap()
+            .to_string();
+        let lines: Vec<&str> = table_str.lines().collect();
+        // Top border, name row, type row, separator, then data.
+        assert!(lines[1].contains("id") && lines[1].contains("name"));
+        assert!(lines[2].contains("Int32") && lines[2].contains("Utf8"));
+        assert!(lines[3].contains('├'));
+        assert!(lines[4].contains("Alice"));
+    }
+
+    #[test]
+    fn test_show_types_distinguishes_numeric_types() {
+        use arrow_array::{Float32Array, Float64Array, Int8Array, Int64Array};
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("a", DataType::Int8, false),
+            Field::new("b", DataType::Int64, false),
+            Field::new("c", DataType::Float32, false),
+            Field::new("d", DataType::Float64, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int8Array::from(vec![1])),
+                Arc::new(Int64Array::from(vec![1])),
+                Arc::new(Float32Array::from(vec![1.0])),
+                Arc::new(Float64Array::from(vec![1.0])),
+            ],
+        )
+        .unwrap();
+        let table_str = create_table(&[batch], TableMode::AsciiFull, true)
+            .unwrap()
+            .to_string();
+        for ty in ["Int8", "Int64", "Float32", "Float64"] {
+            assert!(table_str.contains(ty), "missing {ty} in:\n{table_str}");
+        }
+    }
+
+    #[test]
+    fn test_show_types_markdown_stays_single_line_header() {
+        let results = vec![create_test_batch()];
+        let table_str = create_table(&results, TableMode::AsciiMarkdown, true)
+            .unwrap()
+            .to_string();
+        let header = table_str.lines().next().unwrap();
+        assert!(header.contains("id (Int32)"));
+        assert!(header.contains("name (Utf8)"));
+    }
+
+    #[test]
+    fn test_show_types_with_parameterized_type() {
+        use arrow_array::Decimal128Array;
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "price",
+            DataType::Decimal128(10, 2),
+            false,
+        )]));
+        let array = Decimal128Array::from(vec![9999])
+            .with_precision_and_scale(10, 2)
+            .unwrap();
+        let batch = RecordBatch::try_new(schema, vec![Arc::new(array)]).unwrap();
+        let table_str = create_table(&[batch], TableMode::default(), true)
+            .unwrap()
+            .to_string();
+        assert!(table_str.contains("Decimal128(10, 2)"));
+        assert!(table_str.contains("99.99"));
+    }
+
+    #[test]
+    fn test_show_types_empty_results() {
+        let results: Vec<RecordBatch> = vec![];
+        assert!(create_table(&results, TableMode::default(), true).is_ok());
     }
 }
